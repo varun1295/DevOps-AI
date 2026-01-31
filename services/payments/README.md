@@ -1,0 +1,1 @@
+Takes payments through Stripe and records their status.

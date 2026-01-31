@@ -1,0 +1,4 @@
+ #framework that turns Python functions into web addresses other programs can call.
+fastapi
+#program that actually runs the service and listens for requests.
+uvicorn[standard]

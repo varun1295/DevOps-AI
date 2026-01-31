@@ -1,0 +1,1 @@
+Signs users up, logs them in, and issues login tokens.
