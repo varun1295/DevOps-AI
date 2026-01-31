@@ -1,0 +1,9 @@
+FROM python:3.14
+WORKDIR /k8s-practice
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+EXPOSE 8080
+RUN useradd dockeragent
+USER dockeragent
+CMD ["python","main.py"]
