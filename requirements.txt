@@ -1,2 +1,5 @@
+pytest
+pylint
+httpx
 fastapi~=0.128.0
 uvicorn
