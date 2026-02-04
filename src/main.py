@@ -1,4 +1,4 @@
-import os
+import os # pylint: disable=missing-module-docstring
 import socket
 from fastapi import FastAPI
 
