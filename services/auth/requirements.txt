@@ -2,3 +2,7 @@
 fastapi
 #program that actually runs the service and listens for requests.
 uvicorn[standard]
+#Creates Hash of Passwords for storage in the database.
+argon2-cffi
+#Validates email addresses to ensure they are in the correct format.
+email-validator
