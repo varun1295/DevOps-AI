@@ -1,4 +1,4 @@
- #framework that turns Python functions into web addresses other programs can call.
+#framework that turns Python functions into web addresses other programs can call.
 fastapi
 #program that actually runs the service and listens for requests.
 uvicorn[standard]
@@ -6,3 +6,7 @@ uvicorn[standard]
 argon2-cffi
 #Validates email addresses to ensure they are in the correct format.
 email-validator
+#Lets Python code read and write database tables without hand-written SQL.
+sqlalchemy
+#Driver that lets SQLAlchemy talk to PostgreSQL.
+psycopg[binary]
