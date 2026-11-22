@@ -1,10 +1,31 @@
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from services.auth.db import Base, get_db, get_engine
+from services.auth.models import User
+
 from argon2 import PasswordHasher
-from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
 
+
 pswd_hasher= PasswordHasher()
-app = FastAPI(title="Auth Service", description="This service is responsible for authentication and authorization.", version="1.0.0")
-users: dict[str, str] = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Creates missing tables at startup. Temporary: replaced by Alembic migrations in Step 3.
+    Base.metadata.create_all(get_engine())
+    yield
+
+app = FastAPI(
+    title="Auth Service",
+    description="This service is responsible for authentication and authorization.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
 
 class SignUpRequest(BaseModel):
     email: EmailStr
@@ -25,9 +46,13 @@ def health():
     return {"status": "ok", "service": "Auth Service"}
 
 @app.post("/signup", status_code=status.HTTP_201_CREATED, response_model=UserResponse)
-def signup(data: SignUpRequest):
+def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
     email = data.email.lower()
-    if email in users:
-        raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists.")
-    users[email] = pswd_hasher.hash(data.password)
+    user = User(email=email, password_hash=pswd_hasher.hash(data.password))
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException( status_code=status.HTTP_409_CONFLICT, detail="Email already exists")
     return UserResponse(email=email)
