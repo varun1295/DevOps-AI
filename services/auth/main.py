@@ -54,5 +54,5 @@ def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException( status_code=status.HTTP_409_CONFLICT, detail="Email already exists")
+        raise HTTPException( status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
     return UserResponse(email=email)

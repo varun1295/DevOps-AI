@@ -1,135 +1,140 @@
 import pytest
-from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
-from services.auth.main import app, pswd_hasher, users
-
-
-auth_svc = TestClient(app)
+from services.auth.main import pswd_hasher
+from services.auth.models import User
 
 VALID_EMAIL = "alice@example.com"
 VALID_PASSWORD = "correct-horse-battery"
 
 
-@pytest.fixture(autouse=True)
-def clear_users():
-    """Reset the in-memory user store so tests don't leak state into each other."""
-    users.clear()
-    yield
-    users.clear()
+# --- helpers ------------------------------------------------------------------
+
+def signup(client, email=VALID_EMAIL, password=VALID_PASSWORD):
+    return client.post("/signup", json={"email": email, "password": password})
 
 
-def signup(email=VALID_EMAIL, password=VALID_PASSWORD):
-    return auth_svc.post("/signup", json={"email": email, "password": password})
+def stored_user(db, email=VALID_EMAIL):
+    # Forget cached objects so we always read what's really in Postgres right now.
+    db.expire_all()
+    return db.scalar(select(User).where(User.email == email))
 
 
-def test_health():
-    """
-    Test the health check endpoint of the Auth service.
+def user_count(db):
+    return db.scalar(select(func.count()).select_from(User))
 
-    This test sends a GET request to the /health endpoint and verifies that the response
-    status code is 200 and the returned JSON matches the expected health status.
 
-    Returns:
-        None
-    """
-    response = auth_svc.get("/health")
+# --- /health ------------------------------------------------------------------
+
+def test_health(client):
+    response = client.get("/health")
+
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "service": "Auth Service"}
 
 
 # --- /signup: success ---------------------------------------------------------
 
-def test_signup_creates_user():
-    response = signup()
+def test_signup_creates_user(client, db):
+    response = signup(client)
 
     assert response.status_code == 201
     assert response.json() == {"email": VALID_EMAIL}
-    assert VALID_EMAIL in users
+    assert stored_user(db) is not None
 
 
-def test_signup_response_does_not_leak_password():
-    body = signup().json()
+def test_signup_response_does_not_leak_password(client):
+    body = signup(client).json()
 
     assert "password" not in body
+    assert "password_hash" not in body
     assert VALID_PASSWORD not in str(body)
 
 
-def test_signup_stores_argon2_hash_not_plaintext():
-    signup()
-    stored = users[VALID_EMAIL]
+def test_signup_stores_argon2_hash_not_plaintext(client, db):
+    signup(client)
+    stored = stored_user(db).password_hash
 
     assert stored != VALID_PASSWORD
-    assert stored.startswith("$argon2")
+    assert stored.startswith("$argon2id$")
     assert pswd_hasher.verify(stored, VALID_PASSWORD)
 
 
-def test_signup_normalizes_email_to_lowercase():
-    response = signup(email="Alice@Example.COM")
+def test_signup_normalizes_email_to_lowercase(client, db):
+    response = signup(client, email="Alice@Example.COM")
 
     assert response.status_code == 201
     assert response.json() == {"email": VALID_EMAIL}
-    assert list(users) == [VALID_EMAIL]
+    assert db.scalars(select(User.email)).all() == [VALID_EMAIL]
+
+
+def test_signup_sets_uuid7_id_and_timezone_aware_timestamp(client, db):
+    signup(client)
+    user = stored_user(db)
+
+    assert user.id.version == 7
+    assert user.created_at.tzinfo is not None
 
 
 # --- /signup: duplicates ------------------------------------------------------
 
-def test_signup_duplicate_email_returns_409():
-    signup()
-    response = signup()
+def test_signup_duplicate_email_returns_409(client):
+    signup(client)
+    response = signup(client)
 
     assert response.status_code == 409
     assert response.json() == {"detail": "An account with this email already exists."}
 
 
-def test_signup_duplicate_check_is_case_insensitive():
-    signup(email=VALID_EMAIL)
-    response = signup(email="ALICE@example.com")
+def test_signup_duplicate_check_is_case_insensitive(client, db):
+    signup(client, email=VALID_EMAIL)
+    response = signup(client, email="ALICE@example.com")
 
     assert response.status_code == 409
-    assert len(users) == 1
+    assert user_count(db) == 1
 
 
-def test_signup_duplicate_does_not_overwrite_existing_password():
-    signup(password=VALID_PASSWORD)
-    original_hash = users[VALID_EMAIL]
+def test_signup_duplicate_does_not_overwrite_existing_password(client, db):
+    signup(client, password=VALID_PASSWORD)
+    original_hash = stored_user(db).password_hash
 
-    signup(password="a-different-password")
+    signup(client, password="a-different-password")
 
-    assert users[VALID_EMAIL] == original_hash
+    assert stored_user(db).password_hash == original_hash
 
 
 # --- /signup: validation ------------------------------------------------------
 
 @pytest.mark.parametrize("password", ["a" * 12, "a" * 128])
-def test_signup_accepts_password_length_boundaries(password):
-    assert signup(password=password).status_code == 201
+def test_signup_accepts_password_length_boundaries(client, password):
+    assert signup(client, password=password).status_code == 201
 
 
 @pytest.mark.parametrize("password", ["", "a" * 11, "a" * 129])
-def test_signup_rejects_password_outside_length_limits(password):
-    response = signup(password=password)
+def test_signup_rejects_password_outside_length_limits(client, db, password):
+    response = signup(client, password=password)
 
     assert response.status_code == 422
-    assert users == {}
+    assert user_count(db) == 0
 
 
 @pytest.mark.parametrize(
     "email",
     ["not-an-email", "missing-at.example.com", "alice@", "@example.com", ""],
 )
-def test_signup_rejects_invalid_email(email):
-    response = signup(email=email)
+def test_signup_rejects_invalid_email(client, db, email):
+    response = signup(client, email=email)
 
     assert response.status_code == 422
-    assert users == {}
+    assert user_count(db) == 0
 
 
 @pytest.mark.parametrize(
     "payload",
     [{}, {"email": VALID_EMAIL}, {"password": VALID_PASSWORD}],
 )
-def test_signup_rejects_missing_fields(payload):
-    response = auth_svc.post("/signup", json=payload)
+def test_signup_rejects_missing_fields(client, db, payload):
+    response = client.post("/signup", json=payload)
 
     assert response.status_code == 422
-    assert users == {}
+    assert user_count(db) == 0
