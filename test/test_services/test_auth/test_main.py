@@ -143,3 +143,39 @@ def test_signup_rejects_missing_fields(client, db, payload):
 
     assert response.status_code == 422
     assert user_count(db) == 0
+
+
+# --- /login -------------------------------------------------------------------
+
+
+def login(client, email=VALID_EMAIL, password=VALID_PASSWORD):
+    return client.post("/login", json={"email": email, "password": password})
+
+
+def test_login_succeeds_with_correct_credentials(client):
+    signup(client)
+
+    assert login(client).status_code == 200
+
+
+def test_login_email_is_case_insensitive(client):
+    signup(client)
+
+    assert login(client, email="ALICE@Example.com").status_code == 200
+
+
+def test_login_wrong_password_returns_401(client):
+    signup(client)
+    response = login(client, password="wrong-password-123")
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_login_unknown_email_and_wrong_password_look_identical(client):
+    signup(client)
+    unknown = login(client, email="nobody@example.com")
+    wrong = login(client, password="wrong-password-123")
+
+    assert unknown.status_code == wrong.status_code == 401
+    assert unknown.json() == wrong.json()

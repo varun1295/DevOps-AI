@@ -2,8 +2,10 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,6 +13,8 @@ from services.auth.db import Base, get_db, get_engine
 from services.auth.models import User
 
 pswd_hasher = PasswordHasher()
+# Verified when the email doesn't exist, so a login takes the same time either way.
+DUMMY_HASH = pswd_hasher.hash("dummy-password-used-only-for-timing")
 
 
 @asynccontextmanager
@@ -31,6 +35,11 @@ app = FastAPI(
 class SignUpRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(max_length=128)
 
 
 class UserResponse(BaseModel):
@@ -64,3 +73,20 @@ def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
             detail="An account with this email already exists.",
         ) from None
     return UserResponse(email=email)
+
+
+@app.post("/login")
+def login(data: LoginRequest, db: Annotated[Session, Depends(get_db)]):
+    user = db.scalar(select(User).where(User.email == data.email.lower()))
+
+    try:
+        pswd_hasher.verify(user.password_hash if user else DUMMY_HASH, data.password)
+    except VerifyMismatchError:
+        user = None
+
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
