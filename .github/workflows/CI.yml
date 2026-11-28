@@ -44,4 +44,23 @@ jobs:
         run: pip install -r services/auth/requirements-dev.txt
       - name: Run tests
         run: pytest -q
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
 
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.15"
+
+      - name: Install Ruff
+        run: pip install ruff==0.17.6
+
+      - name: Lint
+        run: ruff check services/ test/
+
+      - name: Check formatting
+        run: ruff format --check services/ test/

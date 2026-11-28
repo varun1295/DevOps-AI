@@ -1,23 +1,24 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+from argon2 import PasswordHasher
 from fastapi import Depends, FastAPI, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from services.auth.db import Base, get_db, get_engine
 from services.auth.models import User
 
-from argon2 import PasswordHasher
-from pydantic import BaseModel, EmailStr, Field
+pswd_hasher = PasswordHasher()
 
-
-pswd_hasher= PasswordHasher()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Creates missing tables at startup. Temporary: replaced by Alembic migrations in Step 3.
     Base.metadata.create_all(get_engine())
     yield
+
 
 app = FastAPI(
     title="Auth Service",
@@ -35,6 +36,7 @@ class SignUpRequest(BaseModel):
 class UserResponse(BaseModel):
     email: EmailStr
 
+
 @app.get("/health")
 def health():
     """
@@ -45,6 +47,7 @@ def health():
     """
     return {"status": "ok", "service": "Auth Service"}
 
+
 @app.post("/signup", status_code=status.HTTP_201_CREATED, response_model=UserResponse)
 def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
     email = data.email.lower()
@@ -54,5 +57,10 @@ def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException( status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
+        # "from None": a duplicate is expected, and the database error text contains
+        # the email address, which must not end up in tracebacks or logs.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        ) from None
     return UserResponse(email=email)
