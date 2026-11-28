@@ -64,3 +64,19 @@ jobs:
 
       - name: Check formatting
         run: ruff format --check services/ test/
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code (full history)
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Scan for secrets
+        run: >-
+          docker run --rm
+          --user "$(id -u):$(id -g)"
+          -v "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --redact -v
