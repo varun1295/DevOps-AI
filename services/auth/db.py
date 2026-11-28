@@ -1,8 +1,10 @@
 import os
-from functools import lru_cache
 from collections.abc import Iterator
-from sqlalchemy import create_engine, Engine
+from functools import lru_cache
+
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session
+
 
 class Base(DeclarativeBase):
     pass
@@ -17,6 +19,7 @@ def get_engine() -> Engine:
             "uvicorn services.auth.main:app --env-file .env"
         )
     return create_engine(url, pool_pre_ping=True)
+
 
 def get_db() -> Iterator[Session]:
     with Session(get_engine()) as session:

@@ -10,6 +10,7 @@ VALID_PASSWORD = "correct-horse-battery"
 
 # --- helpers ------------------------------------------------------------------
 
+
 def signup(client, email=VALID_EMAIL, password=VALID_PASSWORD):
     return client.post("/signup", json={"email": email, "password": password})
 
@@ -26,6 +27,7 @@ def user_count(db):
 
 # --- /health ------------------------------------------------------------------
 
+
 def test_health(client):
     response = client.get("/health")
 
@@ -34,6 +36,7 @@ def test_health(client):
 
 
 # --- /signup: success ---------------------------------------------------------
+
 
 def test_signup_creates_user(client, db):
     response = signup(client)
@@ -78,6 +81,7 @@ def test_signup_sets_uuid7_id_and_timezone_aware_timestamp(client, db):
 
 # --- /signup: duplicates ------------------------------------------------------
 
+
 def test_signup_duplicate_email_returns_409(client):
     signup(client)
     response = signup(client)
@@ -104,6 +108,7 @@ def test_signup_duplicate_does_not_overwrite_existing_password(client, db):
 
 
 # --- /signup: validation ------------------------------------------------------
+
 
 @pytest.mark.parametrize("password", ["a" * 12, "a" * 128])
 def test_signup_accepts_password_length_boundaries(client, password):
