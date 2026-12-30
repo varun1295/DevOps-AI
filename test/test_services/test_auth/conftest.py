@@ -1,6 +1,8 @@
 import os
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -9,8 +11,33 @@ from sqlalchemy.orm import Session
 
 from services.auth.db import Base, get_db
 from services.auth.main import app
+from services.auth.tokens import get_jwt_private_key
 
 load_dotenv()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def jwt_public_key(tmp_path_factory):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+
+    key_path = tmp_path_factory.mktemp("jwt") / "private.pem"
+    key_path.write_bytes(private_pem)
+
+    patcher = pytest.MonkeyPatch()
+    patcher.setenv("JWT_PRIVATE_KEY_PATH", str(key_path))
+    get_jwt_private_key.cache_clear()
+    yield public_pem.decode()
+    patcher.undo()
+    get_jwt_private_key.cache_clear()
 
 
 @pytest.fixture(scope="session")
