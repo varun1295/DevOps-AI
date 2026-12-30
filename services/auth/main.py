@@ -11,15 +11,14 @@ from sqlalchemy.orm import Session
 
 from services.auth.db import Base, get_db, get_engine
 from services.auth.models import User
+from services.auth.tokens import ACCESS_TOKEN_TTL, create_access_token
 
 pswd_hasher = PasswordHasher()
-# Verified when the email doesn't exist, so a login takes the same time either way.
 DUMMY_HASH = pswd_hasher.hash("dummy-password-used-only-for-timing")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Creates missing tables at startup. Temporary: replaced by Alembic migrations in Step 3.
     Base.metadata.create_all(get_engine())
     yield
 
@@ -46,6 +45,12 @@ class UserResponse(BaseModel):
     email: EmailStr
 
 
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"  # noqa: S105 - token type label, not a secret
+    expires_in: int
+
+
 @app.get("/health")
 def health():
     """
@@ -59,6 +64,9 @@ def health():
 
 @app.post("/signup", status_code=status.HTTP_201_CREATED, response_model=UserResponse)
 def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
+    """
+    Endpoint to register a new user.
+    """
     email = data.email.lower()
     user = User(email=email, password_hash=pswd_hasher.hash(data.password))
     db.add(user)
@@ -66,8 +74,6 @@ def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
         db.commit()
     except IntegrityError:
         db.rollback()
-        # "from None": a duplicate is expected, and the database error text contains
-        # the email address, which must not end up in tracebacks or logs.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
@@ -75,7 +81,7 @@ def signup(data: SignUpRequest, db: Annotated[Session, Depends(get_db)]):
     return UserResponse(email=email)
 
 
-@app.post("/login")
+@app.post("/login", response_model=TokenResponse)
 def login(data: LoginRequest, db: Annotated[Session, Depends(get_db)]):
     user = db.scalar(select(User).where(User.email == data.email.lower()))
 
@@ -90,3 +96,8 @@ def login(data: LoginRequest, db: Annotated[Session, Depends(get_db)]):
             detail="Invalid email or password.",
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
+
+    return TokenResponse(
+        access_token=create_access_token(user.id),
+        expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
+    )

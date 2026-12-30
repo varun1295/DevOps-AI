@@ -1,3 +1,4 @@
+import jwt
 import pytest
 from sqlalchemy import func, select
 
@@ -156,6 +157,24 @@ def test_login_succeeds_with_correct_credentials(client):
     signup(client)
 
     assert login(client).status_code == 200
+
+
+def test_login_returns_valid_access_token(client, db, jwt_public_key):
+    signup(client)
+
+    body = login(client).json()
+
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 900
+    claims = jwt.decode(
+        body["access_token"],
+        jwt_public_key,
+        algorithms=["RS256"],
+        audience="devops-ai",
+        issuer="devops-ai-auth",
+    )
+    assert claims["sub"] == str(stored_user(db).id)
+    assert claims["exp"] - claims["iat"] == 900
 
 
 def test_login_email_is_case_insensitive(client):

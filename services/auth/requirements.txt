@@ -10,3 +10,5 @@ email-validator
 sqlalchemy
 #Driver that lets SQLAlchemy talk to PostgreSQL.
 psycopg[binary]
+#Setting up JWT authentication for the service.
+pyjwt[crypto]
