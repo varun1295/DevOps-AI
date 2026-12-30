@@ -14,7 +14,12 @@ from sqlalchemy.orm import Session
 
 from services.auth.db import Base, get_db, get_engine
 from services.auth.models import User
-from services.auth.tokens import ACCESS_TOKEN_TTL, create_access_token, verify_access_token
+from services.auth.tokens import (
+    ACCESS_TOKEN_TTL,
+    check_jwt_keys,
+    create_access_token,
+    verify_access_token,
+)
 
 pswd_hasher = PasswordHasher()
 DUMMY_HASH = pswd_hasher.hash("dummy-password-used-only-for-timing")
@@ -23,6 +28,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_jwt_keys()  # fail fast: no traffic until signing and verifying both work
     Base.metadata.create_all(get_engine())
     yield
 

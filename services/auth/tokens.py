@@ -2,7 +2,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid7
 
 import jwt
 
@@ -50,3 +50,12 @@ def verify_access_token(token: str) -> dict:
         issuer=ISSUER,
         options={"require": ["sub", "iss", "aud", "iat", "exp"]},
     )
+
+
+def check_jwt_keys() -> None:
+    # Fail fast at startup: prove the configured keys work with a sign -> verify round trip.
+    # Catches missing files, invalid PEM content and a private/public key mismatch in one go.
+    try:
+        verify_access_token(create_access_token(uuid7()))
+    except (OSError, ValueError, jwt.PyJWTError) as exc:
+        raise RuntimeError(f"JWT keys are misconfigured: {exc}") from exc
