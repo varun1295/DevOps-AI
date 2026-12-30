@@ -20,6 +20,14 @@ def get_jwt_private_key() -> str:
     return Path(path).read_text()
 
 
+@lru_cache
+def get_jwt_public_key() -> str:
+    path = os.environ.get("JWT_PUBLIC_KEY_PATH")
+    if not path:
+        raise RuntimeError("JWT_PUBLIC_KEY_PATH environment variable is not set.")
+    return Path(path).read_text()
+
+
 def create_access_token(user_id: UUID) -> str:
     # Computed once so iat and exp are exactly ACCESS_TOKEN_TTL apart.
     now = datetime.now(UTC)
@@ -31,3 +39,14 @@ def create_access_token(user_id: UUID) -> str:
         "exp": now + ACCESS_TOKEN_TTL,
     }
     return jwt.encode(claims, get_jwt_private_key(), algorithm=ALGORITHM)
+
+
+def verify_access_token(token: str) -> dict:
+    return jwt.decode(
+        token,
+        get_jwt_public_key(),
+        algorithms=[ALGORITHM],
+        audience=AUDIENCE,
+        issuer=ISSUER,
+        options={"require": ["sub", "iss", "aud", "iat", "exp"]},
+    )

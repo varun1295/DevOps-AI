@@ -1,9 +1,12 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
+from uuid import UUID
 
+import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -11,10 +14,11 @@ from sqlalchemy.orm import Session
 
 from services.auth.db import Base, get_db, get_engine
 from services.auth.models import User
-from services.auth.tokens import ACCESS_TOKEN_TTL, create_access_token
+from services.auth.tokens import ACCESS_TOKEN_TTL, create_access_token, verify_access_token
 
 pswd_hasher = PasswordHasher()
 DUMMY_HASH = pswd_hasher.hash("dummy-password-used-only-for-timing")
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 @asynccontextmanager
@@ -101,3 +105,32 @@ def login(data: LoginRequest, db: Annotated[Session, Depends(get_db)]):
         access_token=create_access_token(user.id),
         expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
     )
+
+
+def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None:
+        raise unauthorized
+
+    try:
+        claims = verify_access_token(credentials.credentials)
+        user_id = UUID(claims["sub"])
+    except jwt.InvalidTokenError, ValueError:
+        raise unauthorized from None
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise unauthorized
+    return user
+
+
+@app.get("/me", response_model=UserResponse)
+def read_verified_user(user: Annotated[User, Depends(get_current_user)]):
+    return UserResponse(email=user.email)
