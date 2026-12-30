@@ -1,15 +1,17 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import func, select
 
 from services.auth.main import pswd_hasher
 from services.auth.models import User
+from services.auth.tokens import ALGORITHM, AUDIENCE, ISSUER, get_jwt_private_key
 
 VALID_EMAIL = "alice@example.com"
 VALID_PASSWORD = "correct-horse-battery"
-
-
-# --- helpers ------------------------------------------------------------------
 
 
 def signup(client, email=VALID_EMAIL, password=VALID_PASSWORD):
@@ -198,3 +200,105 @@ def test_login_unknown_email_and_wrong_password_look_identical(client):
 
     assert unknown.status_code == wrong.status_code == 401
     assert unknown.json() == wrong.json()
+
+
+def me(client, token):
+    return client.get("/me", headers={"Authorization": f"Bearer {token}"})
+
+
+def make_token(user_id, signing_key=None, **overrides):
+    # A valid token by default; each test changes exactly ONE thing via overrides.
+    # An override of None removes that claim entirely.
+    now = datetime.now(UTC)
+    claims = {
+        "sub": user_id,
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "iat": now,
+        "exp": now + timedelta(minutes=5),
+    }
+    claims.update(overrides)
+    claims = {key: value for key, value in claims.items() if value is not None}
+    return jwt.encode(claims, signing_key or get_jwt_private_key(), algorithm=ALGORITHM)
+
+
+def assert_unauthorized(response):
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.json() == {"detail": "Invalid or expired token."}
+
+
+def test_me_returns_current_user(client):
+    signup(client)
+    token = login(client).json()["access_token"]
+
+    response = me(client, token)
+
+    assert response.status_code == 200
+    assert response.json() == {"email": VALID_EMAIL}
+
+
+def test_me_accepts_valid_handmade_token(client, db):
+    signup(client)
+
+    assert me(client, make_token(str(stored_user(db).id))).status_code == 200
+
+
+def test_me_without_token_returns_401(client):
+    assert_unauthorized(client.get("/me"))
+
+
+def test_me_with_wrong_auth_scheme_returns_401(client):
+    signup(client)
+    token = login(client).json()["access_token"]
+
+    assert_unauthorized(client.get("/me", headers={"Authorization": f"Basic {token}"}))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"exp": datetime.now(UTC) - timedelta(minutes=1)}, id="expired"),
+        pytest.param({"aud": "some-other-app"}, id="wrong-audience"),
+        pytest.param({"iss": "someone-else"}, id="wrong-issuer"),
+        pytest.param({"exp": None}, id="missing-exp"),
+        pytest.param({"sub": "not-a-uuid"}, id="sub-not-a-uuid"),
+    ],
+)
+def test_me_rejects_token_with_bad_claims(client, db, overrides):
+    signup(client)
+    token = make_token(str(stored_user(db).id), **overrides)
+
+    assert_unauthorized(me(client, token))
+
+
+def test_me_rejects_garbage_token(client):
+    assert_unauthorized(me(client, "not-a-real-token"))
+
+
+def test_me_rejects_tampered_token(client, db):
+    # Stick another user's payload onto a genuine signature.
+    signup(client)
+    header, _, signature = make_token(str(stored_user(db).id)).split(".")
+    _, other_payload, _ = make_token(str(uuid.uuid7())).split(".")
+
+    assert_unauthorized(me(client, f"{header}.{other_payload}.{signature}"))
+
+
+def test_me_rejects_token_signed_with_another_key(client, db):
+    # An attacker's own key: every claim is right, the signature is not ours.
+    signup(client)
+    attacker_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    token = make_token(str(stored_user(db).id), signing_key=attacker_key)
+
+    assert_unauthorized(me(client, token))
+
+
+def test_me_rejects_token_of_deleted_user(client, db):
+    signup(client)
+    token = login(client).json()["access_token"]
+
+    db.delete(stored_user(db))
+    db.commit()
+
+    assert_unauthorized(me(client, token))

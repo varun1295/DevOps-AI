@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from services.auth.db import Base, get_db
 from services.auth.main import app
-from services.auth.tokens import get_jwt_private_key
+from services.auth.tokens import get_jwt_private_key, get_jwt_public_key
 
 load_dotenv()
 
@@ -29,15 +29,21 @@ def jwt_public_key(tmp_path_factory):
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     )
 
-    key_path = tmp_path_factory.mktemp("jwt") / "private.pem"
-    key_path.write_bytes(private_pem)
+    key_dir = tmp_path_factory.mktemp("jwt")
+    private_path = key_dir / "private.pem"
+    public_path = key_dir / "public.pem"
+    private_path.write_bytes(private_pem)
+    public_path.write_bytes(public_pem)
 
     patcher = pytest.MonkeyPatch()
-    patcher.setenv("JWT_PRIVATE_KEY_PATH", str(key_path))
+    patcher.setenv("JWT_PRIVATE_KEY_PATH", str(private_path))
+    patcher.setenv("JWT_PUBLIC_KEY_PATH", str(public_path))
     get_jwt_private_key.cache_clear()
+    get_jwt_public_key.cache_clear()
     yield public_pem.decode()
     patcher.undo()
     get_jwt_private_key.cache_clear()
+    get_jwt_public_key.cache_clear()
 
 
 @pytest.fixture(scope="session")
