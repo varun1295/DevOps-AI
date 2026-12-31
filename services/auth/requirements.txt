@@ -12,3 +12,5 @@ sqlalchemy
 psycopg[binary]
 #Setting up JWT authentication for the service.
 pyjwt[crypto]
+#Database migration tool.
+alembic

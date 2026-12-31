@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from services.auth.db import Base, get_db, get_engine
+from services.auth.db import get_db
 from services.auth.models import User
 from services.auth.tokens import (
     ACCESS_TOKEN_TTL,
@@ -29,7 +29,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     check_jwt_keys()  # fail fast: no traffic until signing and verifying both work
-    Base.metadata.create_all(get_engine())
+    # The schema is owned by Alembic: run `alembic upgrade head` before starting the app.
     yield
 
 
