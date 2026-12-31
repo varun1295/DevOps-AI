@@ -1,6 +1,9 @@
 import os
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from dotenv import load_dotenv
@@ -9,11 +12,14 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from services.auth.db import Base, get_db
+from services.auth.db import get_db
 from services.auth.main import app
 from services.auth.tokens import get_jwt_private_key, get_jwt_public_key
 
 load_dotenv()
+
+# conftest.py is in test/test_services/test_auth/, so 3 levels up is the repo root.
+ALEMBIC_INI = Path(__file__).resolve().parents[3] / "services" / "auth" / "alembic.ini"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -47,22 +53,43 @@ def jwt_public_key(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def engine():
-    test_db_url = os.environ.get("TEST_DATABASE_URL")
-    if not test_db_url:
+def test_db_url():
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
         pytest.exit(
             "TEST_DATABASE_URL is not set. Please set it in your .env file or in the CI workflow."
         )
 
-    if not (make_url(test_db_url).database or "").endswith("_test"):
+    if not (make_url(url).database or "").endswith("_test"):
         pytest.exit(
             "TEST_DATABASE_URL must point to a test database (e.g., auth_test) "
             "to prevent data loss."
         )
+    return url
 
+
+@pytest.fixture(scope="session")
+def alembic_cfg(test_db_url):
+    # Pass the test URL in directly: load_dotenv() above has set DATABASE_URL
+    # to the real dev database, which migrations must never touch from tests.
+    cfg = Config(str(ALEMBIC_INI))
+    cfg.attributes["database_url"] = test_db_url
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def engine(test_db_url, alembic_cfg):
     engine = create_engine(test_db_url, pool_pre_ping=True)
-    Base.metadata.create_all(engine)
+
+    # Start from empty, even if a previous run crashed half-way.
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS users, alembic_version"))
+
+    command.upgrade(alembic_cfg, "head")  # build the schema exactly like production will
+
     yield engine
+
+    command.downgrade(alembic_cfg, "base")  # proves every downgrade() works too
     engine.dispose()
 
 
